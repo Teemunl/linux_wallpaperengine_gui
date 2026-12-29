@@ -9,7 +9,7 @@ import subprocess
 from utils.login_fetcher import fetch_steam_cookies
 from utils.steam_fetcher import fetch_wallpaper_ids,WallpaperInfo
 from utils.display_utils import get_displays
-from utils.process_utils import kill_wallpaper_processes, WallpaperManager
+from utils.process_utils import WallpaperManager
 import asyncio
 import concurrent.futures
 from queue import Queue
@@ -46,10 +46,6 @@ class LoginApp:
         self.cache_file = os.path.join(os.path.dirname(__file__), "wallpapers.txt")
         self.config_file = os.path.join(os.path.dirname(__file__), ".config")
         self.steam_username = self.load_config()
-        
-        # Kill any existing wallpaper processes first
-        kill_wallpaper_processes()
-        time.sleep(0.2)  # Give processes time to die
         
         # Initialize basic variables
         

@@ -1,5 +1,4 @@
 import subprocess
-import psutil
 import threading
 from queue import Queue
 import time
@@ -48,21 +47,10 @@ class WallpaperManager:
         self.processes = {}
         self.command_queue = Queue()
         self.running = True
-        self.worker_thread = threading.Thread(target=self._process_commands, daemon=True)
-        self.worker_thread.start()
-        self._cleanup_old_processes()
         self.lock = threading.Lock()  # Add thread lock
         self.silent_mode = True  # Add silent mode flag
-        
-    def toggle_silent_mode(self):
-        """Toggle silent mode flag"""
-        self.silent_mode = not self.silent_mode
-        print(f"Silent mode {'enabled' if self.silent_mode else 'disabled'}")
-        return self.silent_mode 
-    
-    def _cleanup_old_processes(self):
-        """Clean up any leftover processes from previous runs"""
-        kill_wallpaper_processes()
+        self.worker_thread = threading.Thread(target=self._process_commands, daemon=True)
+        self.worker_thread.start()
 
     def _process_commands(self):
         while self.running:
@@ -75,25 +63,37 @@ class WallpaperManager:
             except Exception:
                 continue
 
+    def _terminate_display_process(self, display_name):
+        """Terminate the tracked wallpaper process group for a display"""
+        if display_name not in self.processes:
+            return False
+
+        try:
+            pgid = os.getpgid(self.processes[display_name])
+            os.killpg(pgid, signal.SIGTERM)
+            return True
+        except ProcessLookupError:
+            return False  # Process already terminated
+        except Exception as e:
+            print(f"Error killing process for display {display_name}: {e}", file=sys.stderr)
+            return False
+
+    def _start_display_process(self, display_name, wallpaper_id):
+        """Start a wallpaper process for a display and track it if active"""
+        process = self.run_wallpaper_engine(wallpaper_id, display_name)
+        if process and process.poll() is None:  # Check if process started successfully
+            self.processes[display_name] = process.pid
+        return process
+
     def _change_wallpaper(self, display_name, wallpaper_id):
         with self.lock:
             try:
                 # Kill previous process for this display
-                if display_name in self.processes:
-                    try:
-                        pgid = os.getpgid(self.processes[display_name])
-                        os.killpg(pgid, signal.SIGTERM)
-                        time.sleep(0.1)  # Give process time to terminate
-                    except ProcessLookupError:
-                        pass  # Process already terminated
-                    except Exception as e:
-                        print(f"Error killing previous process: {e}", file=sys.stderr)
+                if self._terminate_display_process(display_name):
+                    time.sleep(0.1)  # Give process time to terminate
 
                 # Start new process
-                process = self.run_wallpaper_engine(wallpaper_id, display_name)
-                if process and process.poll() is None:  # Check if process started successfully
-                    self.processes[display_name] = process.pid
-                    
+                self._start_display_process(display_name, wallpaper_id)
             except Exception as e:
                 print(f"Error in _change_wallpaper: {e}", file=sys.stderr)
 
@@ -106,21 +106,14 @@ class WallpaperManager:
         with self.lock:
             # First kill all existing wallpaper processes
             for display in displays:
-                if display in self.processes:
-                    try:
-                        pgid = os.getpgid(self.processes[display])
-                        os.killpg(pgid, signal.SIGTERM)
-                    except Exception as e:
-                        print(f"Error killing process for display {display}: {e}")
+                self._terminate_display_process(display)
 
             # Small delay to ensure all processes are terminated
             time.sleep(0.2)
 
             # Start new processes for each display
             for display in displays:
-                process = self.run_wallpaper_engine(wallpaper_id, display)
-                if process and process.poll() is None:
-                    self.processes[display] = process.pid
+                self._start_display_process(display, wallpaper_id)
                 time.sleep(0.1)  # Small delay between starts
 
     def kill_all(self):
