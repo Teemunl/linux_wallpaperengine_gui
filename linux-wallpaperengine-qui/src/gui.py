@@ -12,7 +12,6 @@ from utils.display_utils import get_displays
 from utils.process_utils import kill_wallpaper_processes, WallpaperManager
 import asyncio
 import concurrent.futures
-from queue import Queue
 import os
 import json
 import os.path
@@ -59,8 +58,6 @@ class LoginApp:
         self.switch_interval = tk.IntVar(value=300)
         self.wallpaper_manager = WallpaperManager()
         self.executor = concurrent.futures.ThreadPoolExecutor(max_workers=4)
-        self.button_cooldown = {}
-        self.change_queue = Queue()
         self.wallpaper_checkboxes = {}  # Add dictionary to store checkbox variables
         self.image_cache = {}  # Add image cache
         self.future_tasks = set()  # Track async tasks
@@ -68,10 +65,7 @@ class LoginApp:
 
         # Initialize GUI elements first
         self.setup_gui()
-        
-        # Start worker thread
-        self.start_wallpaper_worker()
-        
+
         # Try loading from cache silently
         if os.path.exists(self.cache_file):
             self.load_from_cache()
@@ -175,21 +169,6 @@ class LoginApp:
             command=self.toggle_silent
         )
         self.silent_button.pack(side="left", padx=5)
-
-    def start_wallpaper_worker(self):
-        """Start background worker for wallpaper changes"""
-        def worker():
-            while True:
-                try:
-                    wallpaper_id, display_name = self.change_queue.get()
-                    if wallpaper_id is None:  # Shutdown signal
-                        break
-                    self.wallpaper_manager.change_wallpaper(display_name, wallpaper_id)
-                except Exception as e:
-                    print(f"Error in wallpaper worker: {e}")
-        
-        self.worker_thread = threading.Thread(target=worker, daemon=True)
-        self.worker_thread.start()
 
     def save_to_cache(self):
         """Save wallpapers to cache file"""
@@ -415,18 +394,6 @@ class LoginApp:
         # Send all display changes as a single command
         self.wallpaper_manager.change_wallpaper_all_displays(wallpaper.id, selected_displays)
 
-    def handle_button_click(self, wallpaper_id, display_name, button):
-        """Queue wallpaper change without blocking GUI"""
-        current_time = time.time()
-        button_id = f"{wallpaper_id}_{display_name}"
-        print(f"Button clicked: {button_id}")
-        if button_id in self.button_cooldown:
-            if current_time - self.button_cooldown[button_id] < 1.0:
-                return
-                
-        self.button_cooldown[button_id] = current_time
-        self.change_queue.put((wallpaper_id, display_name))
-
     def refresh_displays(self):
         # Clear existing display frame
         for widget in self.display_frame.winfo_children():
@@ -481,10 +448,6 @@ class LoginApp:
     def get_selected_displays(self):
         return [name for name, var in self.display_vars.items() if var.get()]
 
-    def change_wallpaper(self, wallpaper_id, display_name):
-        """Non-blocking wallpaper change"""
-        self.wallpaper_manager.change_wallpaper(display_name, wallpaper_id)
-
     def toggle_all_wallpapers(self):
         """Toggle selection state of all wallpapers"""
         all_selected = len(self.selected_wallpapers) == len(self.wallpapers)
@@ -505,7 +468,6 @@ class LoginApp:
     def __del__(self):
         """Enhanced cleanup"""
         self.cleanup_tasks()
-        self.change_queue.put((None, None))
         self.wallpaper_manager.kill_all()
         self.executor.shutdown(wait=False)
         self.image_cache.clear()
